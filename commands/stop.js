@@ -20,12 +20,11 @@ module.exports = {
     }
 
     const queue = getQueue(guild.id);
-    if (!queue || !queue.isPlaying) {
+    if (!queue) {
       const errMsg = "❌ Tidak ada musik yang sedang diputar!";
       return isInteraction ? interaction.reply({ content: errMsg, ephemeral: true }) : message.reply(errMsg);
     }
 
-    queue.stop();
     queue.destroy();
     const msgStr = "⏹️ **Musik dihentikan, antrean dikosongkan, dan bot keluar dari voice channel!**";
     if (isInteraction) {

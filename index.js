@@ -18,26 +18,23 @@ const client = new Client({
 client.commands = new Collection();
 const prefix = process.env.PREFIX || ".";
 
-const { Innertube, Platform } = require("youtubei.js");
+const { ensureYtDlp } = require("./utils/ytdlp");
 
-Platform.shim.eval = async (data, env) => {
-  const func = new Function(...Object.keys(env), data.output);
-  return func(...Object.values(env));
-};
-
-// Status realtime untuk /health (diperbarui oleh event Discord & YouTube engine)
+// Status realtime untuk /health (diperbarui oleh event Discord & yt-dlp)
 const health = { discord: "unknown", yt: "unknown", audio: "unknown" };
-let ytReady = false;
 
-// Initialize YouTube Engine
-Innertube.create().then(yt => {
-  client.yt = yt;
-  ytReady = true;
+// Siapkan yt-dlp (unduh otomatis bila belum ada + update ke versi terbaru)
+const [nodeMajor] = process.versions.node.split(".").map(Number);
+if (nodeMajor < 22) {
+  log.warn("bot", `⚠️ Node ${process.version} terdeteksi. yt-dlp butuh Node >= 22 (atau Deno) untuk memutar YouTube. Update Node kalau play gagal.`);
+}
+ensureYtDlp().then(() => {
   health.yt = "ok";
-  log.info("bot", "✅ YouTube Engine (YouTube.js) initialized!");
+  client.ytReady = true;
+  log.info("bot", "✅ Audio engine (yt-dlp) siap!");
 }).catch(err => {
   health.yt = "error";
-  log.error("bot", "❌ Failed to initialize YouTube Engine:", err.message);
+  log.error("bot", "❌ Gagal menyiapkan yt-dlp:", err.message);
 });
 
 // Load commands

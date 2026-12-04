@@ -1,52 +1,38 @@
-// Resolver audio YouTube dengan cache file (disk) + kualitas terbaik yang bisa diputar Discord.
+// Resolver audio YouTube berbasis yt-dlp + cache file (disk).
 //
-// Kenapa dulu suaranya seperti "suara telepon":
-//   player lama memakai yt.download(..., client: 'ANDROID'). Klien ANDROID kini tidak lagi
-//   memberi URL audio valid (gagal decipher), dan jalur download bersifat re-encode/stream
-//   progresif. Sekarang kita:
-//     1) getInfo via klien WEB/YTMUSIC/IOS,
-//     2) pilih format audio bitrate tertinggi (prioritas opus itag 251 = 137 kbps 48kHz stereo),
-//     3) remux WEBM/Opus -> OGG/Opus dengan `-c:a copy` (tanpa re-encode, tanpa kehilangan kualitas),
-//     4) simpan hasil OGG ke cache disk, lalu putar dari file (streaming stabil, tanpa dropout).
-//   Fallback: jika remux gagal, tetap putar stream webm mentah (discord.js akan transcode).
+// Alur:
+//   1) yt-dlp mengunduh format audio terbaik (prioritas Opus, itag 251 ~130-160 kbps),
+//   2) remux WEBM/Opus -> OGG/Opus dengan `-c:a copy` (tanpa re-encode); bila bukan opus,
+//      transcode ke opus 128k,
+//   3) simpan hasil OGG ke cache disk, lalu putar dari file (stabil, tanpa dropout).
+//   Fallback: bila remux gagal, putar file mentah (discord.js transcode via ffmpeg).
+//   Bila cache dimatikan (MUSIC_CACHE=0), audio di-stream langsung dari stdout yt-dlp.
 
 const fs = require("fs");
 const path = require("path");
-const https = require("https");
-const http = require("http");
 const { spawn } = require("child_process");
-const { Readable, pipeline } = require("stream");
 const ffmpegPath = require("ffmpeg-static");
 const log = require("./logger");
+const ytdlp = require("./ytdlp");
 
 // --- Konfigurasi -----------------------------------------------------------
 const CACHE_DIR = path.resolve(process.env.MUSIC_CACHE_DIR || path.join(__dirname, "..", "cache", "music"));
 const MAX_CACHE_BYTES = Number(process.env.MUSIC_CACHE_MAX_MB || 1500) * 1024 * 1024;
 const CACHE_ENABLED = process.env.MUSIC_CACHE !== "0";
-const RESOLVE_TIMEOUT_MS = Number(process.env.MUSIC_RESOLVE_TIMEOUT_MS || 20000);
-const DOWNLOAD_TIMEOUT_MS = Number(process.env.MUSIC_DOWNLOAD_TIMEOUT_MS || 120000);
-const CLIENTS = (process.env.YT_CLIENT || "YTMUSIC,WEB,IOS").split(",").map((s) => s.trim()).filter(Boolean);
-const MAX_FORMAT_ATTEMPTS = 3;
+const DOWNLOAD_TIMEOUT_MS = Number(process.env.MUSIC_DOWNLOAD_TIMEOUT_MS || 180000);
+const AUDIO_FORMAT = "bestaudio[acodec=opus]/bestaudio/best";
 
 if (CACHE_ENABLED) {
   try { fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch (e) { log.warn("audio", "Gagal membuat cache dir:", e.message); }
 }
 
 // --- Util ------------------------------------------------------------------
-function withTimeout(promise, ms, label) {
-  let t;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      t = setTimeout(() => reject(new Error(`${label} timeout setelah ${ms}ms`)), ms);
-      t.unref?.();
-    }),
-  ]).finally(() => clearTimeout(t));
+function safeId(videoId) {
+  return String(videoId).replace(/[^A-Za-z0-9_-]/g, "");
 }
 
-function cachePathFor(videoId, itag) {
-  const safe = String(videoId).replace(/[^A-Za-z0-9_-]/g, "");
-  return path.join(CACHE_DIR, `${safe}.${itag}.ogg`);
+function cachePathFor(videoId) {
+  return path.join(CACHE_DIR, `${safeId(videoId)}.ogg`);
 }
 
 // Cache metadata: { videoId: { file, size, atime, title } }
@@ -86,7 +72,7 @@ function cleanupPartialFiles() {
   try {
     const cutoff = Date.now() - 10 * 60 * 1000;
     for (const f of fs.readdirSync(CACHE_DIR)) {
-      if (!f.endsWith(".part")) continue;
+      if (!/\.(part|raw)$/.test(f) && !f.includes(".raw.")) continue;
       const p = path.join(CACHE_DIR, f);
       try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); } catch {}
     }
@@ -122,177 +108,110 @@ function cacheStats() {
   return { files, bytes, dir: CACHE_DIR, maxBytes: MAX_CACHE_BYTES };
 }
 
-// --- Resolusi format -------------------------------------------------------
-async function pickBestFormat(yt, videoId) {
-  let lastErr = null;
-  for (const client of CLIENTS) {
-    try {
-      const info = await withTimeout(
-        yt.getInfo(videoId, { client }),
-        RESOLVE_TIMEOUT_MS,
-        `getInfo(${client})`
-      );
-      const formats = (info.streaming_data?.adaptive_formats || [])
-        .filter((f) => f.has_audio)
-        .sort((a, b) => b.bitrate - a.bitrate);
-      if (!formats.length) throw new Error("tidak ada format audio");
-
-      // Utamakan Opus (native Discord), lalu m4a.
-      const opus = formats.filter((f) => f.mime_type.includes("opus"));
-      const ordered = [...opus, ...formats.filter((f) => !f.mime_type.includes("opus"))];
-
-      const decoded = [];
-      for (const f of ordered.slice(0, MAX_FORMAT_ATTEMPTS)) {
-        try {
-          const url = await f.decipher(yt.session.player);
-          if (url) decoded.push({ url: String(url), itag: f.itag, mime: f.mime_type, bitrate: f.bitrate });
-        } catch (e) {
-          log.debug("audio", `decipher gagal itag ${f.itag}: ${e.message}`);
-        }
-      }
-      if (!decoded.length) throw new Error("semua format gagal decipher");
-
-      // Prioritaskan opus terbaik; kalau tidak ada, ambil bitrate tertinggi.
-      decoded.sort((a, b) => {
-        const ao = a.mime.includes("opus") ? 1 : 0;
-        const bo = b.mime.includes("opus") ? 1 : 0;
-        if (ao !== bo) return bo - ao;
-        return b.bitrate - a.bitrate;
-      });
-      const best = decoded[0];
-      log.debug("audio", `format terpilih: client=${client} itag=${best.itag} ${Math.round(best.bitrate / 1000)}kbps ${best.mime.split(";")[0]}`);
-      return { ...best, client, info };
-    } catch (e) {
-      lastErr = e;
-      log.debug("audio", `client ${client} gagal: ${e.message}`);
-    }
-  }
-  throw new Error(`Gagal resolve audio (${videoId}): ${lastErr?.message || "unknown"}`);
-}
-
 // --- Download & remux ------------------------------------------------------
-function downloadToFile(url, destPath, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const partial = destPath + ".part";
-    const file = fs.createWriteStream(partial);
-    const lib = url.startsWith("https:") ? https : http;
-    let settled = false;
-    const fail = (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      file.destroy();
-      try { fs.unlinkSync(partial); } catch {}
-      reject(err);
-    };
-    const timer = setTimeout(() => fail(new Error(`download timeout ${timeoutMs}ms`)), timeoutMs);
-    timer.unref?.();
-
-    const req = lib.get(url, { headers: { "User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity" } }, (res) => {
-      if (res.statusCode !== 200 && res.statusCode !== 206) {
-        res.resume();
-        return fail(new Error(`HTTP ${res.statusCode}`));
-      }
-      pipeline(res, file, (err) => {
-        if (err) return fail(err);
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try { fs.renameSync(partial, destPath); resolve(destPath); } catch (e) { fail(e); }
-      });
-    });
-    req.on("error", fail);
-    req.setTimeout(timeoutMs, () => req.destroy(new Error("socket timeout")));
-  });
+/** Unduh audio terbaik via yt-dlp. Return { path, acodec, abr }. */
+async function downloadAudio(videoId) {
+  const id = safeId(videoId);
+  const rawPath = path.join(CACHE_DIR, `${id}.raw`);
+  const { stdout } = await ytdlp.run([
+    ...ytdlp.baseArgs(),
+    "-f", AUDIO_FORMAT,
+    "--force-overwrites",
+    "--no-simulate",
+    "--print", "%(acodec)s|%(abr)s",
+    "-o", rawPath,
+    `https://www.youtube.com/watch?v=${id}`,
+  ], DOWNLOAD_TIMEOUT_MS);
+  const [acodec = "", abr = ""] = stdout.trim().split("\n").pop().split("|");
+  if (!fs.existsSync(rawPath)) throw new Error("yt-dlp selesai tapi file audio tidak ada");
+  return { path: rawPath, acodec, abr: Number(abr) || null };
 }
 
-/** Remux webm/opus (atau m4a) -> ogg/opus tanpa re-encode bila memungkinkan. */
-function remuxToOgg(inputPath, outputPath) {
+/** WEBM/Opus -> OGG/Opus tanpa re-encode; format lain di-transcode ke opus. */
+function remuxToOgg(inputPath, outputPath, copy) {
   return new Promise((resolve, reject) => {
     if (!ffmpegPath) return reject(new Error("ffmpeg-static tidak tersedia"));
+    const codec = copy ? ["-c:a", "copy"] : ["-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-ac", "2"];
     const args = [
       "-hide_banner", "-loglevel", "error", "-y",
       "-i", inputPath,
       "-vn", "-map", "a:0",
-      "-c:a", "copy",
+      ...codec,
       "-f", "ogg", outputPath,
     ];
     const ff = spawn(ffmpegPath, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
     let errBuf = "";
     ff.stderr.on("data", (d) => { if (errBuf.length < 2000) errBuf += d.toString(); });
-    const timer = setTimeout(() => { try { ff.kill("SIGKILL"); } catch {} }, 90000);
+    const timer = setTimeout(() => { try { ff.kill("SIGKILL"); } catch {} }, 120000);
     timer.unref?.();
     ff.on("error", (e) => { clearTimeout(timer); reject(e); });
     ff.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) return resolve(outputPath);
+      try { fs.unlinkSync(outputPath); } catch {}
       reject(new Error(`ffmpeg exit ${code}: ${errBuf.slice(0, 300)}`));
     });
   });
 }
 
+// Cegah unduhan ganda untuk video yang sama (mis. repeat / lagu sama di-queue 2x).
+const inflight = new Map();
+
+async function prepareFile(videoId) {
+  const finalPath = cachePathFor(videoId);
+  const start = Date.now();
+  const raw = await downloadAudio(videoId);
+  const format = { bitrate: raw.abr ? raw.abr * 1000 : null, codec: raw.acodec };
+  // Opus: cukup remux (tanpa kehilangan kualitas). Lainnya / bila remux gagal: transcode.
+  const modes = raw.acodec.startsWith("opus") ? [true, false] : [false];
+  for (const copy of modes) {
+    try {
+      await remuxToOgg(raw.path, finalPath, copy);
+      try { fs.unlinkSync(raw.path); } catch {}
+      log.info("audio", `siap ${path.basename(finalPath)} dalam ${((Date.now() - start) / 1000).toFixed(1)}s`);
+      enforceCacheLimit();
+      return { type: "file", path: finalPath, format, cached: false };
+    } catch (e) {
+      log.warn("audio", `${copy ? "remux" : "transcode"} gagal: ${e.message}`);
+    }
+  }
+  return { type: "raw", path: raw.path, format, cached: false };
+}
+
 /**
  * Siapkan sumber audio untuk videoId.
- * Mengembalikan { type:'file', path } bila cache berhasil, atau { type:'stream', stream, url } sebagai fallback.
+ * Return salah satu:
+ *   { type:'file', path }   -> OGG/Opus siap putar (StreamType.OggOpus)
+ *   { type:'raw', path }    -> file mentah (StreamType.Arbitrary)
+ *   { type:'stream', stream, kill } -> stdout yt-dlp (StreamType.Arbitrary)
  */
-async function resolveAudioSource(yt, videoId, { allowCache = true } = {}) {
-  if (!yt) throw new Error("YouTube engine belum siap");
+async function resolveAudioSource(videoId, { allowCache = true } = {}) {
+  await ytdlp.ensureYtDlp();
 
-  const cacheEnabled = CACHE_ENABLED && allowCache;
-  const best = await pickBestFormat(yt, videoId);
-  const finalPath = cachePathFor(videoId, best.itag);
-
-  if (cacheEnabled && fs.existsSync(finalPath)) {
-    const size = fs.statSync(finalPath).size;
-    if (size > 1024) {
+  if (CACHE_ENABLED && allowCache) {
+    const finalPath = cachePathFor(videoId);
+    if (fs.existsSync(finalPath) && fs.statSync(finalPath).size > 1024) {
       touchCacheIndex(finalPath);
-      log.debug("audio", `cache hit ${path.basename(finalPath)} (${(size / 1024 / 1024).toFixed(1)} MB)`);
-      return { type: "file", path: finalPath, format: best, cached: true };
+      log.debug("audio", `cache hit ${path.basename(finalPath)}`);
+      return { type: "file", path: finalPath, format: null, cached: true };
     }
-    try { fs.unlinkSync(finalPath); } catch {}
+    if (!inflight.has(videoId)) {
+      inflight.set(videoId, prepareFile(videoId).finally(() => inflight.delete(videoId)));
+    }
+    return inflight.get(videoId);
   }
 
-  if (cacheEnabled) {
-    const rawPath = path.join(CACHE_DIR, `${String(videoId).replace(/[^A-Za-z0-9_-]/g, "")}.${best.itag}.raw`);
-    try {
-      log.debug("audio", `download ${videoId} (${best.mime.split(";")[0]})`);
-      const dlStart = Date.now();
-      await downloadToFile(best.url, rawPath, DOWNLOAD_TIMEOUT_MS);
-      try {
-        await remuxToOgg(rawPath, finalPath);
-        log.info("audio", `siap ${path.basename(finalPath)} dalam ${((Date.now() - dlStart) / 1000).toFixed(1)}s`);
-        enforceCacheLimit();
-        return { type: "file", path: finalPath, format: best, cached: false };
-      } finally {
-        try { fs.unlinkSync(rawPath); } catch {}
-      }
-    } catch (e) {
-      log.warn("audio", `download/remux gagal, fallback streaming: ${e.message}`);
-      try { fs.unlinkSync(rawPath); } catch {}
-    }
-  }
-
-  // Fallback: streaming langsung (tanpa simpan di disk). Format mentah apa adanya.
-  const lib = best.url.startsWith("https:") ? https : http;
-  const nodeStream = await new Promise((resolve, reject) => {
-    const req = lib.get(best.url, { headers: { "User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity" } }, (res) => {
-      if (res.statusCode !== 200 && res.statusCode !== 206) {
-        res.resume();
-        return reject(new Error(`HTTP ${res.statusCode}`));
-      }
-      resolve(res);
-    });
-    req.on("error", reject);
-    req.setTimeout(20000, () => req.destroy(new Error("socket timeout")));
-  });
-  return { type: "stream", stream: Readable.from(nodeStream), format: best, cached: false };
+  // Tanpa cache: stream langsung dari yt-dlp.
+  const proc = ytdlp.spawnStream([
+    ...ytdlp.baseArgs(), "-f", AUDIO_FORMAT, "-o", "-", `https://www.youtube.com/watch?v=${safeId(videoId)}`,
+  ]);
+  return { type: "stream", stream: proc.stdout, kill: () => { try { proc.kill(); } catch {} }, format: null, cached: false };
 }
 
 cleanupPartialFiles();
 
 module.exports = {
   resolveAudioSource,
-  pickBestFormat,
   clearCache,
   cacheStats,
   enforceCacheLimit,

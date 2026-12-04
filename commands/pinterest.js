@@ -25,19 +25,26 @@ module.exports = {
       }
     }
 
+    let loading = null;
     if (isInteraction) {
       await interaction.deferReply();
     } else {
-      await message.channel.send("🔍 Sedang mencari gambar...");
+      loading = await message.reply("🔍 Sedang mencari gambar...").catch(() => null);
     }
+    // Pesan "mencari" diganti hasilnya (dulu tertinggal sebagai pesan terpisah).
+    message = isInteraction ? message : {
+      reply: (p) => loading ? loading.edit(typeof p === "string" ? p : { content: "", ...p }) : message.reply(p),
+    };
 
     try {
       const url = `https://www.bing.com/images/search?q=${encodeURIComponent(q + " site:pinterest.com")}&form=HDRSC2&first=1&tsc=ImageBasicHover`;
 
       const res = await axios.get(url, {
         headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        }
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9"
+        },
+        timeout: 15000
       });
 
       const matches = [...res.data.matchAll(/murl&quot;:&quot;(.*?)&quot;/g)];
@@ -50,7 +57,7 @@ module.exports = {
         }
       }
 
-      const images = matches.map(v => v[1]);
+      const images = matches.map(v => v[1]).filter(u => /^https?:\/\//.test(u));
       const random = images[Math.floor(Math.random() * images.length)];
 
       const embed = new EmbedBuilder()

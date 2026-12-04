@@ -2,6 +2,7 @@ const yts = require("yt-search");
 const { joinVoiceChannel, getVoiceConnection } = require("@discordjs/voice");
 const { EmbedBuilder, SlashCommandBuilder } = require("discord.js");
 const { getOrCreateQueue } = require("../utils/player");
+const ytdlp = require("../utils/ytdlp");
 
 const MAX_QUEUE_SIZE = Number(process.env.MAX_QUEUE_SIZE || 100);
 
@@ -50,14 +51,15 @@ module.exports = {
       return sendErr(`Kirim link atau judul videonya!\nContoh: \`/play kokoronashi\``);
     }
 
-    if (isInteraction && !interaction.deferred) await interaction.deferReply();
-
-    const status = await (async () => {
-      if (isInteraction) {
-        return channel.send("🔎 Mencari & menyiapkan audio...").catch(() => null);
-      }
-      return channel.send("🔎 Mencari & menyiapkan audio...").catch(() => null);
-    })();
+    // Pesan status: untuk slash command pakai balasan interaction itu sendiri
+    // (dulu kirim pesan baru sehingga slash command "thinking..." selamanya).
+    let status;
+    if (isInteraction) {
+      if (!interaction.deferred) await interaction.deferReply();
+      status = { edit: (p) => interaction.editReply(p) };
+    } else {
+      status = await channel.send("🔎 Mencari & menyiapkan audio...").catch(() => null);
+    }
 
     try {
       let videoUrl = query;
@@ -75,6 +77,7 @@ module.exports = {
         }
         videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
         try {
+          videoThumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
           const r = await yts({ videoId });
           if (r) {
             videoTitle = r.title || videoTitle;
@@ -83,8 +86,15 @@ module.exports = {
           }
         } catch (_) { /* metadata opsional */ }
       } else {
-        const search = await yts(query);
-        const vid = search.videos?.[0];
+        let vid = null;
+        try {
+          vid = (await yts(query)).videos?.[0] || null;
+        } catch (_) { /* yt-search kadang gagal parsing halaman YouTube */ }
+        if (!vid) {
+          // Fallback: pencarian lewat yt-dlp.
+          const r = await ytdlp.searchFirst(query).catch(() => null);
+          if (r) vid = { url: r.url, videoId: r.videoId, title: r.title, thumbnail: r.thumbnail, timestamp: r.duration };
+        }
         if (!vid) {
           if (status) await status.edit("❌ Video tidak ditemukan.").catch(() => {});
           else await sendErr("❌ Video tidak ditemukan.");
@@ -93,7 +103,7 @@ module.exports = {
         videoUrl = vid.url;
         videoId = vid.videoId;
         videoTitle = vid.title;
-        videoThumbnail = vid.thumbnail || vid.image || "";
+        videoThumbnail = vid.thumbnail || vid.image || `https://i.ytimg.com/vi/${vid.videoId}/hqdefault.jpg`;
         videoDuration = vid.timestamp || vid.duration?.toString() || "Unknown";
       }
 
@@ -146,7 +156,7 @@ module.exports = {
           .setThumbnail(song.thumbnail || null)
           .setTimestamp();
 
-        if (status) await status.edit({ content: null, embeds: [embed] }).catch(() => {});
+        if (status) await status.edit({ content: "", embeds: [embed] }).catch(() => {});
         else if (isInteraction) await interaction.editReply({ embeds: [embed] }).catch(() => {});
         else await message.reply({ embeds: [embed] }).catch(() => {});
       } else {
