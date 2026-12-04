@@ -1,185 +1,200 @@
-# 🤖 RyzuBotz — Discord Music & Media Bot
+<div align="center">
 
-Script Discord Bot yang memiliki fitur pemutar musik (kualitas audio opus 137 kbps + cache) serta perintah pencarian gambar anime / media berbasis API yang aman (SFW).
+# 🎵 RyzuBotz
 
-Bot ini mendukung penggunaan **Prefix Tradisional (`.`)** sekaligus **Slash Commands (`/`)** yang terintegrasi langsung dengan antarmuka Discord.
+**Bot Discord untuk musik YouTube dan gambar anime, dengan prefix `.` dan Slash Command `/`.**
 
-Dilengkapi **web server port 3000** dengan endpoint health check untuk monitoring UptimeRobot, dan siap dijalankan di hosting **Instabox**.
+![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)
+![discord.js](https://img.shields.io/badge/discord.js-v14-5865F2?logo=discord&logoColor=white)
+![yt-dlp](https://img.shields.io/badge/audio-yt--dlp-red?logo=youtube&logoColor=white)
+![Gratis](https://img.shields.io/badge/biaya-100%25%20gratis-brightgreen)
+
+[Fitur](#-fitur) • [Instalasi](#-instalasi) • [Konfigurasi](#%EF%B8%8F-konfigurasi) • [Daftar Perintah](#-daftar-perintah) • [Troubleshooting](#-troubleshooting)
+
+</div>
 
 ---
 
-## 🛠️ Persyaratan
-- Node.js **v22+** (wajib: yt-dlp memakai Node untuk memecahkan JS challenge YouTube)
-- **FFmpeg** (otomatis via `ffmpeg-static`; tidak perlu install manual)
-- **yt-dlp** (otomatis diunduh ke folder `bin/` saat `npm install` / bot start, dan di-update tiap start; tidak perlu install manual)
-- Discord Bot Token
+## ✨ Fitur
+
+- 🎶 **Musik YouTube berkualitas tinggi.** Bisa pakai judul atau link (video, Shorts, live, youtu.be). Audio Opus diputar tanpa re-encode.
+- 📜 **Antrean lengkap**: skip, pause/resume, volume 10–200%, repeat (lagu/antrean), shuffle, dan pencarian.
+- ⚡ **Cache audio di disk**, jadi lagu yang pernah diputar langsung mulai tanpa diunduh ulang.
+- 🔄 **Mesin audio selalu terbaru.** yt-dlp diunduh dan di-update otomatis setiap bot dinyalakan.
+- 🌸 **10 perintah gambar anime** (neko, waifu, maid, vtuber, Pinterest, dan lainnya), dengan sumber cadangan otomatis.
+- 🤖 **Prefix `.` dan Slash Command `/`.** Slash command didaftarkan otomatis.
+- 👋 **Auto-leave** saat voice channel kosong, dan **reconnect otomatis** kalau koneksi putus.
+- 🩺 **Health check HTTP** (`/health`) untuk UptimeRobot dan hosting.
+- 💸 **Gratis sepenuhnya.** Tidak perlu API key berbayar.
 
 ---
 
-## ⚙️ Cara Setup
+## 📋 Persyaratan
 
-### 1. Buat Discord Bot Application
-1. Masuk ke [Discord Developer Portal](https://discord.com/developers/applications).
-2. Buat aplikasi baru dengan mengeklik **New Application**.
-3. Masuk ke tab **Bot**, lalu klik **Reset Token** untuk menyalin token Discord Bot Anda.
-4. Aktifkan bagian **Privileged Gateway Intents** (aktifkan **Server Members Intent** dan **Message Content Intent**).
-5. Masuk ke tab **OAuth2** > **URL Generator**:
-   - **Scopes**: Centang **`bot`** dan **`applications.commands`** (Wajib agar menu `/` muncul di server).
-   - **Bot Permissions**: Centang `Connect`, `Speak`, `Send Messages`, `Embed Links`, `Read Message History`, `Use Voice Activity`.
-   - Salin tautan yang dihasilkan di bagian bawah dan buka di browser untuk mengundang bot ke server Discord Anda.
+| Kebutuhan | Keterangan |
+| :--- | :--- |
+| **Node.js 22 atau lebih baru** | Wajib. yt-dlp memakai Node untuk menembus proteksi YouTube. Cek dengan `node -v`. |
+| **Token Bot Discord** | Dari [Discord Developer Portal](https://discord.com/developers/applications). |
+| FFmpeg | ✅ Otomatis (`ffmpeg-static`). Tidak perlu install manual. |
+| yt-dlp | ✅ Otomatis diunduh ke folder `bin/`. Tidak perlu install manual. |
 
-### 2. Konfigurasi Environment
+---
+
+## 🚀 Instalasi
+
+### 1. Buat aplikasi bot di Discord
+
+1. Buka [Discord Developer Portal](https://discord.com/developers/applications), lalu klik **New Application**.
+2. Buka tab **Bot**, klik **Reset Token**, lalu salin tokennya.
+3. Di bagian **Privileged Gateway Intents**, aktifkan **Server Members Intent** dan **Message Content Intent**.
+4. Buka **OAuth2 → URL Generator**:
+   - **Scopes:** `bot` dan `applications.commands`
+   - **Bot Permissions:** `Connect`, `Speak`, `Send Messages`, `Embed Links`, `Read Message History`, `Use Voice Activity`
+5. Buka URL yang dihasilkan untuk mengundang bot ke server kamu.
+
+### 2. Unduh dan pasang
+
 ```bash
-# Salin contoh konfigurasi
-cp .env.example .env
-# Lalu edit .env dan isi DISCORD_TOKEN
-```
-
-Variabel penting (lihat `.env.example` untuk daftar lengkap):
-```env
-DISCORD_TOKEN=your_real_discord_bot_token_here
-PREFIX=.
-PORT=3000
-```
-
-### 3. Instalasi & Jalankan
-```bash
+git clone https://github.com/Ryhandd/RyzuBotz.git
+cd RyzuBotz
 npm install
+```
+
+### 3. Atur konfigurasi
+
+```bash
+cp .env.example .env      # Windows: copy .env.example .env
+```
+
+Buka `.env`, lalu isi minimal:
+
+```env
+DISCORD_TOKEN=token_bot_kamu
+PREFIX=.
+```
+
+### 4. Jalankan
+
+```bash
 npm start
 ```
 
-Bot akan otomatis:
-- Mengunduh / meng-update **yt-dlp** (audio engine) ke `bin/`
-- Mendaftarkan Slash Commands (`/`) secara global
-- Menjalankan web server di port `3000` (`/`, `/health`, `/status`)
+Kalau berhasil, log akan menampilkan `✅ Audio engine (yt-dlp) siap!` dan `🤖 Ryzu Discord Bot online!`. Coba ketik `.play kokoronashi` di server kamu.
+
+> 💡 Slash command (`/`) didaftarkan secara global. Discord kadang butuh beberapa menit sampai menunya muncul.
 
 ---
 
-## 🌐 Web Server & UptimeRobot
+## ⚙️ Konfigurasi
 
-Saat bot berjalan, tiga endpoint tersedia (port `PORT`, default `3000`):
+Semua pengaturan ada di file `.env`. Lihat `.env.example` untuk template lengkap.
 
-| Endpoint | Keterangan |
-| :--- | :--- |
-| `GET /` | Status teks singkat "RyzuBotz Online" |
-| `GET /health` | JSON health check: `{status, checks:{discord,yt,audio,cache}}`. HTTP **503** jika bot bermasalah. Ringan, cocok untuk UptimeRobot. |
-| `GET /status` | JSON uptime, RAM, Node version, platform (tanpa data sensitif) |
-
-### Setup UptimeRobot
-1. Buat akun di [uptimerobot.com](https://uptimerobot.com).
-2. Add New Monitor → tipe **HTTP(s)**.
-3. URL: `https://ALAMAT-HOSTING-ANDA/health`
-4. Interval: **15 menit** (atau lebih sering).
-5. Simpan. Jika `/health` mengembalikan 503, UptimeRobot akan menandai bot down dan mengirim notifikasi.
-
-> Catatan: ping UptimeRobot membantu mencegah idle-sleep di sebagian platform, tetapi tidak menjamin hosting selalu aktif — periksa kebijakan hosting masing-masing.
-
----
-
-## 🎵 Sistem Musik (Arsitektur Audio)
-
-Pipeline audio (di `utils/audio.js` + `utils/player.js`):
-
-1. **Cari** — judul dicari via `yt-search` (fallback: `yt-dlp ytsearch1:` bila yt-search gagal).
-2. **Unduh** — [yt-dlp](https://github.com/yt-dlp/yt-dlp) (gratis, open source, update hampir tiap minggu) mengunduh format audio terbaik, prioritas **opus** (umumnya itag 251 ~130–160 kbps 48 kHz stereo). yt-dlp yang menangani signature, n-challenge, dan perubahan YouTube lainnya.
-3. **Remux** — webm/opus di-**remux** ke `ogg/opus` dengan FFmpeg `-c:a copy` (tanpa re-encode). Format non-opus di-transcode ke opus 128 kbps.
-4. **Putar** — file `.ogg` dikirim ke Discord voice dengan `StreamType.OggOpus`.
-
-### Cache
-- Lokasi default: `./cache/music` (env `MUSIC_CACHE_DIR`).
-- Format: `<videoId>.ogg` — lagu kedua kali diputar **langsung dari cache** (tanpa unduh ulang).
-- Batas: `MUSIC_CACHE_MAX_MB` (default **1500 MB**); file terlama dihapus otomatis (`enforceCacheLimit`).
-- Matikan cache: `MUSIC_CACHE=0` (selalu streaming langsung).
-
-### Kenapa pakai yt-dlp (bukan youtubei.js lagi)?
-YouTube terus mengubah proteksi stream (signature, n-parameter, PO token). `youtubei.js` sering tertinggal sehingga decipher gagal dan lagu tidak bisa diputar. yt-dlp adalah solusi gratis paling andal saat ini: binary resminya membawa solver JS sendiri dan bot meng-update-nya tiap start.
-
-### Bila muncul "Sign in to confirm you're not a bot"
-Biasanya terjadi di VPS/hosting (IP datacenter diblokir YouTube). Ekspor cookies YouTube dari browser (format Netscape, mis. ekstensi "Get cookies.txt LOCALLY"), simpan sebagai `cookies.txt`, lalu isi `YTDLP_COOKIES=./cookies.txt` di `.env`. Gunakan akun cadangan, bukan akun utama.
-
----
-
-## 📋 Perintah Bot (Mendukung Prefix `.` dan Slash `/`)
-
-### 🎵 Musik & Voice Perintah
-| Perintah (Prefix) | Slash Command | Deskripsi |
+| Variabel | Default | Keterangan |
 | :--- | :--- | :--- |
-| `.play <judul/link>` | `/play <query>` | Mencari dan memutar musik dari YouTube di Voice Channel. |
-| `.skip` (atau `.s`) | `/skip` | Melewati lagu yang sedang diputar. |
-| `.stop` | `/stop` | Menghentikan pemutaran, mengosongkan antrean, dan keluar dari voice. |
-| `.pause` | `/pause` | Menjeda lagu yang sedang berjalan. |
-| `.resume` | `/resume` | Melanjutkan kembali lagu yang dijeda. |
-| `.queue` (atau `.q`) | `/queue` | Menampilkan daftar antrean lagu saat ini. |
-| `.volume <10-200>` | `/volume <level>` | Mengatur volume pemutaran. |
-| `.repeat <off/one/queue>` | `/repeat <mode>` | Mode pengulangan lagu/antrean. |
-| `.shuffle` | `/shuffle` | Mengacak urutan antrean. |
-| `.search <query>` | `/search <query>` | Mencari lagu di YouTube tanpa memutar. |
-| `.leave` (atau `.dc`) | `/leave` | Mengeluarkan bot dari voice channel dan menghapus antrean. |
-| `.help` (atau `.menu`) | `/help` | Menampilkan seluruh menu bantuan perintah bot. |
-
-### 🛠️ Utility & Monitoring
-| Perintah | Deskripsi |
-| :--- | :--- |
-| `.status` | Status bot: uptime, RAM, guild, queue aktif, cache, YouTube engine. |
-| `.cache` | Info cache musik; `.cache clear` hapus, `.cache trim` pangkas ke batas. |
-
-### 🌸 Media & Anime Perintah (Nekosia API & Pinterest)
-| Perintah (Prefix) | Slash Command | Deskripsi |
-| :--- | :--- | :--- |
-| `.neko` | `/neko` | Mengirim gambar neko (catgirl) random. |
-| `.waifu` | `/waifu` | Mengirim gambar waifu random. |
-| `.awoo` | `/awoo` | Mengirim gambar wolfgirl/awoo random. |
-| `.foxgirl` | `/foxgirl` | Mengirim gambar foxgirl random. |
-| `.maid` | `/maid` | Mengirim gambar maid random. |
-| `.vtuber` | `/vtuber` | Mengirim gambar VTuber random. |
-| `.headphones` | `/headphones` | Mengirim gambar anime dengan headphone random. |
-| `.bluearchive` | `/bluearchive` | Mengirim gambar bertema Blue Archive random. |
-| `.hoodie` | `/hoodie` | Mengirim gambar anime ber-hoodie random. |
-| `.pinterest <query>` | `/pinterest <query>` | Mencari dan mengirim gambar Pinterest berdasarkan kata kunci. |
+| `DISCORD_TOKEN` | — | **Wajib.** Token bot Discord. |
+| `PREFIX` | `.` | Prefix perintah teks. |
+| `PORT` / `HOST` | `3000` / `0.0.0.0` | Alamat web server health check. |
+| `YTDLP_COOKIES` | — | Path `cookies.txt` kalau YouTube meminta login (lihat [Troubleshooting](#-troubleshooting)). |
+| `YTDLP_PATH` | — | Pakai binary yt-dlp milik sendiri (melewati unduh otomatis). |
+| `YTDLP_AUTO_UPDATE` | `1` | Set `0` untuk mematikan update yt-dlp saat start. |
+| `MUSIC_CACHE` | `1` | Set `0` untuk streaming langsung tanpa cache. |
+| `MUSIC_CACHE_DIR` | `./cache/music` | Lokasi cache audio. |
+| `MUSIC_CACHE_MAX_MB` | `1500` | Batas ukuran cache. File terlama dihapus otomatis. |
+| `MAX_QUEUE_SIZE` | `100` | Jumlah maksimal lagu per antrean. |
+| `LOG_LEVEL` | `info` | `error`, `warn`, `info`, atau `debug`. |
 
 ---
 
-## 📦 Deployment (Instabox / VPS)
+## 📖 Daftar Perintah
 
-1. Upload project ke hosting (atau clone repo).
-2. Pastikan Node.js ≥ 22 tersedia, lalu `npm install` (yt-dlp ikut diunduh otomatis).
-3. Isi `.env` (minimal `DISCORD_TOKEN`, `PREFIX`, `PORT=3000`).
-4. Start command: `npm start` (atau `node index.js`).
-5. Web server bind di `0.0.0.0:3000` — gunakan alamat itu untuk UptimeRobot/Instabox health.
-6. FFmpeg tersedia otomatis via `ffmpeg-static` (binary diunduh saat `npm install`).
+Setiap perintah bisa dipakai dengan prefix (`.play`) maupun slash (`/play`).
 
-Bot memakai long-polling gateway Discord — tidak perlu webhook/SSL tambahan.
+### 🎵 Musik
 
-### Troubleshooting
-| Masalah | Penyebab & solusi |
+| Perintah | Alias | Fungsi |
+| :--- | :--- | :--- |
+| `.play <judul / link>` | `.p` | Putar lagu dari YouTube, atau tambahkan ke antrean. |
+| `.search <kata kunci>` | `.cari` | Tampilkan 8 hasil pencarian teratas tanpa memutar. |
+| `.skip` | `.s` | Lewati lagu yang sedang diputar. |
+| `.pause` / `.resume` | — | Jeda atau lanjutkan lagu. |
+| `.stop` | `.clear` | Hentikan musik, kosongkan antrean, dan keluar dari voice. |
+| `.queue [halaman]` | `.q`, `.list` | Lihat antrean lagu. |
+| `.volume <10-200>` | `.vol`, `.v` | Atur volume. |
+| `.repeat <off/one/queue>` | `.loop` | Ulangi lagu ini atau seluruh antrean. |
+| `.shuffle` | `.acak` | Acak urutan antrean. |
+| `.leave` | `.dc`, `.out` | Keluarkan bot dari voice channel. |
+
+### 🌸 Gambar Anime
+
+| Perintah | Fungsi |
 | :--- | :--- |
-| `/health` 503 | Cek log: kemungkinan `DISCORD_TOKEN` salah atau koneksi gateway terputus. |
-| "An invalid token was provided" | Token `.env` salah/kosong. Reset token di Developer Portal. |
-| Musik lambat mulai pertama kali | Unduhan pertama mengikuti bandwidth server ke googlevideo (~100 s untuk lagu 3 MB pada koneksi 250 kbps). Putaran berikutnya instan dari cache. |
-| Play gagal / "Gagal memutar lagu" | Cek log `[ytdlp]`. Pastikan Node ≥ 22, server bisa akses github.com (unduh yt-dlp) dan YouTube. Bila error "Sign in to confirm you're not a bot", isi `YTDLP_COOKIES`. |
-| Audio tidak keluar | Pastikan bot punya permission **Connect + Speak** di voice channel. |
-| Cache penuh | Otomatis di-evict; atau jalankan `.cache clear`. |
-| Port 3000 dipakai proses lain | Set `PORT` lain di `.env`. |
+| `.neko` · `.waifu` · `.awoo` · `.foxgirl` · `.maid` | Gambar karakter random. |
+| `.vtuber` · `.bluearchive` · `.headphones` · `.hoodie` | Gambar random sesuai tema. |
+| `.pinterest <kata kunci>` | Cari gambar dari Pinterest (alias `.pin`). |
+
+### 🛠️ Utilitas
+
+| Perintah | Fungsi |
+| :--- | :--- |
+| `.help` | Tampilkan semua perintah (alias `.h`, `.menu`). |
+| `.status` | Uptime, RAM, jumlah server, antrean aktif, dan status audio engine. |
+| `.cache [info/clear/trim]` | Lihat, hapus, atau rapikan cache musik. |
+
+---
+
+## 🧯 Troubleshooting
+
+| Masalah | Solusi |
+| :--- | :--- |
+| **Lagu gagal diputar** | Pastikan `node -v` menunjukkan v22 atau lebih baru. Periksa log yang diawali `[ytdlp]`. Server juga harus bisa mengakses `github.com` (untuk mengunduh yt-dlp) dan YouTube. |
+| **"Sign in to confirm you're not a bot"** | Biasanya terjadi di VPS karena IP datacenter diblokir YouTube. Ekspor cookies YouTube dari browser (format Netscape, misalnya lewat ekstensi *Get cookies.txt LOCALLY*), simpan sebagai `cookies.txt`, lalu isi `YTDLP_COOKIES=./cookies.txt`. Sebaiknya pakai akun cadangan. |
+| **Bot masuk voice tapi tidak ada suara** | Pastikan bot punya izin **Connect** dan **Speak** di voice channel tersebut. |
+| **Menu `/` tidak muncul** | Tunggu beberapa menit, lalu pastikan bot diundang dengan scope `applications.commands`. |
+| **"An invalid token was provided"** | Token di `.env` salah atau kosong. Buat token baru di Developer Portal. |
+| **Lagu pertama lambat mulai** | Normal. Audio diunduh dulu ke cache, jadi putaran berikutnya langsung mulai. |
+| **Port 3000 sudah dipakai** | Ganti `PORT` di `.env`. |
+
+---
+
+## ☁️ Deploy ke Hosting / VPS
+
+1. Upload atau clone project ini ke server, lalu pastikan Node.js 22+ terpasang.
+2. Jalankan `npm install`, lalu isi `.env`.
+3. Start command: `npm start`.
+4. Untuk monitoring, arahkan [UptimeRobot](https://uptimerobot.com) (tipe HTTP(s)) ke `https://alamat-hosting-kamu/health`. Endpoint ini membalas **200** saat bot sehat dan **503** saat bermasalah.
+
+| Endpoint | Isi |
+| :--- | :--- |
+| `GET /` | Teks "RyzuBotz Online!" |
+| `GET /health` | Status Discord, audio engine, dan cache (JSON) |
+| `GET /status` | Uptime, RAM, versi Node (JSON) |
 
 ---
 
 ## 📁 Struktur Project
 
-```
+```text
 RyzuBotz/
-├── index.js            # Entry point: Discord client, yt-dlp, web server, shutdown
-├── commands/           # 24 command (musik, media, utility)
+├── index.js          # Entry point: client Discord, loader command, web server
+├── commands/         # 24 perintah (musik, gambar, utilitas)
 ├── utils/
-│   ├── audio.js        # yt-dlp unduh audio → remux ogg/opus → cache
-│   ├── ytdlp.js        # Unduh/update & jalankan binary yt-dlp
-│   ├── anime.js        # Helper command gambar (nekosia + fallback waifu.pics)
-│   ├── player.js       # GuildQueue: antrean, playback, volume, repeat, auto-leave
-│   ├── web.js          # Web server (/, /health, /status) port 3000
-│   └── logger.js       # Logger berlevel (error/warn/info/debug)
-├── bin/                # Binary yt-dlp (diunduh otomatis, di-gitignore)
-├── cache/music/        # Cache audio (dibuat otomatis, di-gitignore)
-├── .env                # Konfigurasi rahasia (tidak di-commit)
-└── .env.example        # Template konfigurasi
+│   ├── audio.js      # Unduh audio via yt-dlp → remux ogg/opus → cache
+│   ├── ytdlp.js      # Unduh, update, dan jalankan yt-dlp
+│   ├── player.js     # Antrean per server, playback, repeat, auto-leave
+│   ├── anime.js      # Helper perintah gambar (dengan sumber cadangan)
+│   ├── web.js        # Web server health check
+│   └── logger.js     # Logger berlevel
+├── bin/              # Binary yt-dlp (otomatis, tidak di-commit)
+├── cache/music/      # Cache audio (otomatis, tidak di-commit)
+└── .env.example      # Template konfigurasi
 ```
 
-Dokumentasi teknis lengkap: lihat `ryzubotz.md`.
+Dokumentasi teknis lengkap ada di [`ryzubotz.md`](ryzubotz.md).
+
+---
+
+<div align="center">
+
+Dibuat dengan ❤️ oleh **[Ryhandd](https://github.com/Ryhandd)**
+
+</div>
