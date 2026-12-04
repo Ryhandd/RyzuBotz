@@ -2,7 +2,7 @@
 
 > Discord bot (discord.js v14) untuk pemutar musik YouTube dan perintah gambar anime.
 > Dokumen ini mencerminkan implementasi **terkini** setelah audit & refactor.
-> Platform: Node.js 20+ (diuji di Node 25 / Windows), 100% JavaScript CommonJS.
+> Platform: Node.js 22+ (diuji di Node 25 / Windows), 100% JavaScript CommonJS.
 
 ---
 
@@ -15,7 +15,8 @@
 | Trigger | Prefix pesan (default `.`) dan Slash Command `/` (deploy global otomatis) |
 | Fitur utama | Musik YouTube di voice channel (antrean, cache disk, volume, repeat, shuffle), perintah gambar anime, health check HTTP |
 | Web server | `http` bawaan Node, port `3000` (env `PORT`) — untuk UptimeRobot |
-| Pencarian YouTube | `youtubei.js` (Innertube) + `yt-search` |
+| Pencarian YouTube | `yt-search` (fallback `yt-dlp ytsearch`) |
+| Audio engine | `yt-dlp` (binary diunduh otomatis ke `bin/`, update tiap start) |
 | Audio | `ffmpeg-static` (remux opus), `@discordjs/voice` (OggOpus stream) |
 | Entry point | `index.js` |
 
@@ -62,12 +63,13 @@ RyzuBotz/
 | `PORT` | `3000` | Port web server |
 | `HOST` | `0.0.0.0` | Bind address web server |
 | `LOG_LEVEL` | `info` | `error` / `warn` / `info` / `debug` |
-| `YT_CLIENT` | `YTMUSIC,WEB,IOS` | Urutan klien Innertube yang dicoba |
+| `YTDLP_PATH` | — | Pakai binary yt-dlp sendiri (lewati unduh otomatis) |
+| `YTDLP_COOKIES` | — | Path `cookies.txt` (Netscape) bila YouTube minta "confirm you're not a bot" |
+| `YTDLP_AUTO_UPDATE` | `1` | `0` untuk mematikan `yt-dlp -U` saat start |
 | `MUSIC_CACHE` | `1` | `0` untuk menonaktifkan cache disk |
 | `MUSIC_CACHE_DIR` | `./cache/music` | Lokasi cache |
 | `MUSIC_CACHE_MAX_MB` | `1500` | Batas ukuran cache (MB), evict file paling lama |
-| `MUSIC_RESOLVE_TIMEOUT_MS` | `20000` | Timeout resolve metadata YouTube |
-| `MUSIC_DOWNLOAD_TIMEOUT_MS` | `120000` | Timeout unduh audio |
+| `MUSIC_DOWNLOAD_TIMEOUT_MS` | `180000` | Timeout unduh audio (yt-dlp) |
 | `MAX_QUEUE_SIZE` | `100` | Maksimal lagu per antrean guild |
 | `MAX_GUILD_QUEUES` | `200` | Maksimal antrean guild aktif (proteksi memory) |
 
@@ -80,8 +82,8 @@ Salin `.env.example` → `.env` lalu isi `DISCORD_TOKEN`.
 ### 4.1 Alur startup (`index.js`)
 
 1. Muat `dotenv`, buat `Client` dengan intents: `Guilds`, `GuildVoiceStates`, `GuildMessages`, `MessageContent`.
-2. Patch `Platform.shim.eval` untuk `youtubei.js` (agar evaluasi signature berjalan di Node).
-3. Inisialisasi Innertube (`Innertube.create()`); status disimpan di `health.yt`.
+2. Peringatkan bila Node < 22.
+3. `ensureYtDlp()` — unduh binary yt-dlp bila belum ada, lalu `yt-dlp -U`; status disimpan di `health.yt`.
 4. Load semua file `commands/*.js` ke `client.commands` (Map berdasarkan nama lowercase), hitung total.
 5. `clientReady`: set activity, deploy slash command global via `REST` + `Routes.applicationCommands`.
 6. Handler `messageCreate` (prefix) dan `interactionCreate` (slash).
@@ -104,7 +106,7 @@ Module command boleh mengekspor `slashData` (`SlashCommandBuilder`) — hanya co
 
 ### 4.3 Health & monitoring
 
-- `health = { discord, yt, audio }` di-update oleh event Discord (`clientReady`, `disconnected`, `reconnecting`) dan inisialisasi Innertube.
+- `health = { discord, yt, audio }` di-update oleh event Discord (`clientReady`, `disconnected`, `reconnecting`) dan inisialisasi yt-dlp.
 - `GET /health` (juga `/healthz`) → `200` bila semua `ok`/`unknown`; `503` bila ada `error`.
 - `GET /status` → JSON uptime, memory, guild, cache.
 - `GET /` → teks `RyzuBotz Online!`.
@@ -114,24 +116,24 @@ Module command boleh mengekspor `slashData` (`SlashCommandBuilder`) — hanya co
 
 ## 5. Sistem Musik
 
-### 5.1 Pipeline (`utils/audio.js`, 302 baris)
+### 5.1 Pipeline (`utils/audio.js` + `utils/ytdlp.js`)
 
 ```
-videoId → Innertube.getInfo(client: YTMUSIC, WEB, IOS)
-        → pickBestFormat (utamakan opus itag 251 ≈ 137 kbps 48 kHz stereo)
-        → decipher URL
-        → downloadToFile  → file .part → rename
-        → remuxToOgg     → ffmpeg -c:a copy webm → ogg (tanpa re-encode)
+videoId → cache hit <videoId>.ogg ? → putar
+        → yt-dlp -f "bestaudio[acodec=opus]/bestaudio/best" -o <videoId>.raw
+          (--js-runtimes node:<node bot ini>, --cookies opsional)
+        → remuxToOgg: opus → ffmpeg -c:a copy ; lainnya → libopus 128k
         → cache (touch atime, enforceCacheLimit)
-        → resolveAudioSource → path file .ogg
+        → resolveAudioSource → { type:'file', path }
 ```
 
-Fungsi yang diekspor: `resolveAudioSource`, `pickBestFormat`, `clearCache`, `cacheStats`, `enforceCacheLimit`, `CACHE_DIR`, `MAX_CACHE_BYTES`.
+Fungsi yang diekspor: `resolveAudioSource`, `clearCache`, `cacheStats`, `enforceCacheLimit`, `CACHE_DIR`, `MAX_CACHE_BYTES`.
 
-- `withTimeout(fn, ms)` membungkus resolve/unduh.
-- `cleanupPartialFiles()` menghapus `.part` yatim saat startup.
+- Unduhan untuk video yang sama digabung (tidak ada unduh ganda).
+- `cleanupPartialFiles()` menghapus `.part`/`.raw` yatim saat startup.
 - `enforceCacheLimit()` menghapus file dengan `atime` tertua bila total > `MAX_CACHE_BYTES`.
-- Fallback: bila remux gagal, putar stream webm mentah (di-transcode oleh Discord).
+- Fallback: bila remux & transcode gagal, putar file mentah (`StreamType.Arbitrary`).
+- `MUSIC_CACHE=0`: stream langsung dari stdout yt-dlp.
 
 ### 5.2 GuildQueue (`utils/player.js`, 274 baris)
 
@@ -183,8 +185,7 @@ Perilaku tambahan:
 ### Gambar / Hiburan
 | Command | Sumber |
 |---|---|
-| `awoo`, `bluearchive`, `foxgirl`, `headphones`, `hoodie`, `maid`, `vtuber` | Nekosia (gambar random) |
-| `neko`, `waifu` | Gambar random |
+| `awoo`, `bluearchive`, `foxgirl`, `headphones`, `hoodie`, `maid`, `vtuber`, `neko`, `waifu` | Nekosia, fallback waifu.pics bila Nekosia down (`utils/anime.js`) |
 | `pinterest` | Pencarian gambar Pinterest |
 
 ---

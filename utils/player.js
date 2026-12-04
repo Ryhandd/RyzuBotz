@@ -17,7 +17,6 @@ const {
 } = require("@discordjs/voice");
 const { EmbedBuilder } = require("discord.js");
 const fs = require("fs");
-const { Readable } = require("stream");
 const { resolveAudioSource, CACHE_DIR, MAX_CACHE_BYTES } = require("./audio");
 const log = require("./logger");
 
@@ -40,6 +39,7 @@ class GuildQueue {
     this.repeatMode = "off";    // off | queue | one
     this.leaveTimeout = null;
     this.destroyed = false;
+    this.skipping = false;
 
     this.voiceConnection.subscribe(this.audioPlayer);
 
@@ -49,8 +49,10 @@ class GuildQueue {
 
     this.audioPlayer.on(AudioPlayerStatus.Idle, () => {
       if (this.destroyed) return;
-      // Lagu selesai: handle repeat.
-      if (this.repeatMode === "one" && this.currentSong) {
+      // Lagu selesai: handle repeat (kecuali di-skip manual).
+      const skipped = this.skipping;
+      this.skipping = false;
+      if (this.repeatMode === "one" && this.currentSong && !skipped) {
         this.play(this.currentSong);
         return;
       }
@@ -65,8 +67,9 @@ class GuildQueue {
     this.audioPlayer.on("error", (error) => {
       log.error("player", `[${this.guildId}] audio error:`, error.message);
       this.textChannel.send(`⚠️ **Audio Player Error:** ${error.message}`).catch(() => {});
-      this.currentSong = null;
-      this.playNext();
+      // Jangan panggil playNext di sini: player otomatis masuk Idle setelah error,
+      // dan handler Idle yang melanjutkan antrean (dulu lagu berikutnya ikut terlewat).
+      this.skipping = true;
     });
 
     this.setupAutoLeave();
@@ -116,27 +119,27 @@ class GuildQueue {
     if (this.destroyed) return;
     this.currentSong = song;
     this.paused = false;
+    this.isPlaying = true; // sedang menyiapkan; cegah lagu lain langsung diputar
     try {
-      const yt = this.textChannel.client?.yt;
-      if (!yt) throw new Error("YouTube Engine belum siap. Silakan coba sesaat lagi!");
+      const source = await resolveAudioSource(song.videoId);
+      // Bisa saja user sudah .stop/.skip/.leave selama audio disiapkan.
+      if (this.destroyed || this.currentSong !== song) {
+        source.kill?.();
+        return;
+      }
 
-      const source = await resolveAudioSource(yt, song.videoId);
-      const isOggFile = source.type === "file";
-
-      const resource = createAudioResource(
-        isOggFile ? fs.createReadStream(source.path) : source.stream,
-        {
-          inputType: isOggFile ? StreamType.OggOpus : StreamType.Arbitrary,
-          inlineVolume: true,
-        }
-      );
+      const input = source.type === "stream" ? source.stream : fs.createReadStream(source.path);
+      const resource = createAudioResource(input, {
+        inputType: source.type === "file" ? StreamType.OggOpus : StreamType.Arbitrary,
+        inlineVolume: true,
+        metadata: { song },
+      });
       if (resource.volume) resource.volume.setVolume(this.volume);
 
       this.audioPlayer.play(resource);
-      this.isPlaying = true;
 
       const fmt = source.format;
-      const kbps = fmt ? Math.round(fmt.bitrate / 1000) : null;
+      const kbps = fmt?.bitrate ? Math.round(fmt.bitrate / 1000) : null;
       const embed = new EmbedBuilder()
         .setTitle("🎶 Now Playing")
         .setDescription(`**[${song.title}](${song.videoUrl})**`)
@@ -153,6 +156,7 @@ class GuildQueue {
       this.textChannel?.send?.({ embeds: [embed] })?.catch?.(() => {});
     } catch (err) {
       log.error("player", `play gagal (${song.videoId}):`, err.message);
+      if (this.destroyed || this.currentSong !== song) return;
       this.textChannel?.send?.(`❌ Gagal memutar lagu: **${song.title}** — ${err.message}`)?.catch?.(() => {});
       this.currentSong = null;
       this.playNext();
@@ -173,7 +177,14 @@ class GuildQueue {
 
   skip() {
     if (!this.isPlaying) return false;
-    this.audioPlayer.stop();
+    if (this.audioPlayer.state.status === AudioPlayerStatus.Idle) {
+      // Lagu masih disiapkan: batalkan dan lanjut ke berikutnya.
+      this.currentSong = null;
+      this.playNext();
+      return true;
+    }
+    this.skipping = true;
+    this.audioPlayer.stop(true);
     return true;
   }
 
@@ -225,7 +236,8 @@ class GuildQueue {
 
   stop() {
     this.songs = [];
-    this.audioPlayer.stop();
+    this.repeatMode = "off";
+    this.audioPlayer.stop(true);
     this.isPlaying = false;
     this.currentSong = null;
     this.paused = false;

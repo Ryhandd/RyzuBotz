@@ -9,8 +9,9 @@ Dilengkapi **web server port 3000** dengan endpoint health check untuk monitorin
 ---
 
 ## 🛠️ Persyaratan
-- Node.js **v18+** (direkomendasikan v20/v22; v16 tidak lagi didukung youtubei.js terbaru)
+- Node.js **v22+** (wajib: yt-dlp memakai Node untuk memecahkan JS challenge YouTube)
 - **FFmpeg** (otomatis via `ffmpeg-static`; tidak perlu install manual)
+- **yt-dlp** (otomatis diunduh ke folder `bin/` saat `npm install` / bot start, dan di-update tiap start; tidak perlu install manual)
 - Discord Bot Token
 
 ---
@@ -48,7 +49,7 @@ npm start
 ```
 
 Bot akan otomatis:
-- Menginisialisasi YouTube engine (youtubei.js)
+- Mengunduh / meng-update **yt-dlp** (audio engine) ke `bin/`
 - Mendaftarkan Slash Commands (`/`) secara global
 - Menjalankan web server di port `3000` (`/`, `/health`, `/status`)
 
@@ -79,20 +80,22 @@ Saat bot berjalan, tiga endpoint tersedia (port `PORT`, default `3000`):
 
 Pipeline audio (di `utils/audio.js` + `utils/player.js`):
 
-1. **Resolve** — metadata + format stream diambil via `yt.getInfo` dengan klien berurutan `YTMUSIC → WEB → IOS` (env `YT_CLIENT`).
-2. **Pilih format terbaik** — prioritas codec **opus**, lalu bitrate tertinggi (umumnya **itag 251 webm/opus ~137 kbps 48 kHz stereo**).
-3. **Decipher URL** — URL stream di-decipher dengan player session.
-4. **Unduh + remux** — audio webm diunduh ke cache (`.part` → rename atomik), lalu di-**remux** ke `ogg/opus` dengan FFmpeg `-c:a copy` (tanpa re-encode → tanpa kehilangan kualitas, CPU hampir nol).
-5. **Putar** — file `.ogg` dibaca sebagai stream dan dikirim ke Discord voice dengan `StreamType.OggOpus`.
+1. **Cari** — judul dicari via `yt-search` (fallback: `yt-dlp ytsearch1:` bila yt-search gagal).
+2. **Unduh** — [yt-dlp](https://github.com/yt-dlp/yt-dlp) (gratis, open source, update hampir tiap minggu) mengunduh format audio terbaik, prioritas **opus** (umumnya itag 251 ~130–160 kbps 48 kHz stereo). yt-dlp yang menangani signature, n-challenge, dan perubahan YouTube lainnya.
+3. **Remux** — webm/opus di-**remux** ke `ogg/opus` dengan FFmpeg `-c:a copy` (tanpa re-encode). Format non-opus di-transcode ke opus 128 kbps.
+4. **Putar** — file `.ogg` dikirim ke Discord voice dengan `StreamType.OggOpus`.
 
 ### Cache
 - Lokasi default: `./cache/music` (env `MUSIC_CACHE_DIR`).
-- Format: `<videoId>.<itag>.ogg` — lagu kedua kali diputar **langsung dari cache** (tanpa unduh ulang).
+- Format: `<videoId>.ogg` — lagu kedua kali diputar **langsung dari cache** (tanpa unduh ulang).
 - Batas: `MUSIC_CACHE_MAX_MB` (default **1500 MB**); file terlama dihapus otomatis (`enforceCacheLimit`).
 - Matikan cache: `MUSIC_CACHE=0` (selalu streaming langsung).
 
-### Kenapa kualitas sekarang jernih?
-Sebelumnya bot memakai `yt.download(client:'ANDROID')` yang kini gagal/terdegradasi di sumber YouTube, menghasilkan audio rendah kualitas. Sekarang audio diambil dari klien YTMUSIC/WEB dengan opus bitrate tertinggi, dan hanya di-*remux* (bukan dikonversi ulang) sehingga tidak ada penurunan kualitas tambahan.
+### Kenapa pakai yt-dlp (bukan youtubei.js lagi)?
+YouTube terus mengubah proteksi stream (signature, n-parameter, PO token). `youtubei.js` sering tertinggal sehingga decipher gagal dan lagu tidak bisa diputar. yt-dlp adalah solusi gratis paling andal saat ini: binary resminya membawa solver JS sendiri dan bot meng-update-nya tiap start.
+
+### Bila muncul "Sign in to confirm you're not a bot"
+Biasanya terjadi di VPS/hosting (IP datacenter diblokir YouTube). Ekspor cookies YouTube dari browser (format Netscape, mis. ekstensi "Get cookies.txt LOCALLY"), simpan sebagai `cookies.txt`, lalu isi `YTDLP_COOKIES=./cookies.txt` di `.env`. Gunakan akun cadangan, bukan akun utama.
 
 ---
 
@@ -139,7 +142,7 @@ Sebelumnya bot memakai `yt.download(client:'ANDROID')` yang kini gagal/terdegrad
 ## 📦 Deployment (Instabox / VPS)
 
 1. Upload project ke hosting (atau clone repo).
-2. Pastikan Node.js ≥ 18 tersedia, lalu `npm install`.
+2. Pastikan Node.js ≥ 22 tersedia, lalu `npm install` (yt-dlp ikut diunduh otomatis).
 3. Isi `.env` (minimal `DISCORD_TOKEN`, `PREFIX`, `PORT=3000`).
 4. Start command: `npm start` (atau `node index.js`).
 5. Web server bind di `0.0.0.0:3000` — gunakan alamat itu untuk UptimeRobot/Instabox health.
@@ -153,6 +156,7 @@ Bot memakai long-polling gateway Discord — tidak perlu webhook/SSL tambahan.
 | `/health` 503 | Cek log: kemungkinan `DISCORD_TOKEN` salah atau koneksi gateway terputus. |
 | "An invalid token was provided" | Token `.env` salah/kosong. Reset token di Developer Portal. |
 | Musik lambat mulai pertama kali | Unduhan pertama mengikuti bandwidth server ke googlevideo (~100 s untuk lagu 3 MB pada koneksi 250 kbps). Putaran berikutnya instan dari cache. |
+| Play gagal / "Gagal memutar lagu" | Cek log `[ytdlp]`. Pastikan Node ≥ 22, server bisa akses github.com (unduh yt-dlp) dan YouTube. Bila error "Sign in to confirm you're not a bot", isi `YTDLP_COOKIES`. |
 | Audio tidak keluar | Pastikan bot punya permission **Connect + Speak** di voice channel. |
 | Cache penuh | Otomatis di-evict; atau jalankan `.cache clear`. |
 | Port 3000 dipakai proses lain | Set `PORT` lain di `.env`. |
@@ -163,13 +167,16 @@ Bot memakai long-polling gateway Discord — tidak perlu webhook/SSL tambahan.
 
 ```
 RyzuBotz/
-├── index.js            # Entry point: Discord client, YouTube engine, web server, shutdown
+├── index.js            # Entry point: Discord client, yt-dlp, web server, shutdown
 ├── commands/           # 24 command (musik, media, utility)
 ├── utils/
-│   ├── audio.js        # Resolve YouTube → unduh → remux ogg/opus → cache
+│   ├── audio.js        # yt-dlp unduh audio → remux ogg/opus → cache
+│   ├── ytdlp.js        # Unduh/update & jalankan binary yt-dlp
+│   ├── anime.js        # Helper command gambar (nekosia + fallback waifu.pics)
 │   ├── player.js       # GuildQueue: antrean, playback, volume, repeat, auto-leave
 │   ├── web.js          # Web server (/, /health, /status) port 3000
 │   └── logger.js       # Logger berlevel (error/warn/info/debug)
+├── bin/                # Binary yt-dlp (diunduh otomatis, di-gitignore)
 ├── cache/music/        # Cache audio (dibuat otomatis, di-gitignore)
 ├── .env                # Konfigurasi rahasia (tidak di-commit)
 └── .env.example        # Template konfigurasi

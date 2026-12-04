@@ -26,8 +26,8 @@ module.exports = {
     const activeQueues = [...queues.values()].filter((q) => !q.destroyed);
     const playing = activeQueues.filter((q) => q.isPlaying).length;
 
-    const yt = message?.client?.yt || interaction?.client?.yt;
-    const ytStatus = yt ? "✅ OK" : "⏳ Memuat";
+    const yt = message?.client?.ytReady || interaction?.client?.ytReady;
+    const ytStatus = yt ? "✅ OK (yt-dlp)" : "⏳ Memuat";
 
     const lines = [
       "🤖 **RyzuBotz — Status Sistem**",
